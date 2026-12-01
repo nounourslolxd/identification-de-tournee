@@ -146,6 +146,27 @@ test("searchStreets : n'importe quels mots du nom, dans n'importe quel ordre, m�
   const s = q => searchStreets(q, r).map(x => x.street);
   for (const q of ['hotel', 'ville', 'hot vil', 'vil hot', 'rue de l hotel de ville', 'HÔTEL'])
     assert.deepEqual(s(q), ["Rue de l'Hôtel de Ville"], q);
-  assert.deepEqual(s('rue de'), ['Rue Albert Ier', "Rue de l'Hôtel de Ville", 'Rue Lavaux']);
+  assert.deepEqual(s('rue de'), ["Rue de l'Hôtel de Ville", 'Rue Lavaux', 'Rue Albert Ier']);   // « de » tapé : la rue qui l'a d'abord
   assert.deepEqual(s('zz'), []);
+});
+
+test('searchStreets : mots dans le désordre, mot entier ou commencé, le nom exact passe en premier', async () => {
+  const { searchStreets } = await import('../src/js/match.js');
+  const r = parseTable(`5600 001 Rue Basse Flandre
+5600 002 Rue Basse
+5600 003 Rue des Bosseuses
+5600 004 Rue de l'Eglise
+5600 005 Place Communale
+5600 006 Rue de Lennery
+5600 007 Grande Rue`);
+  const s = q => searchStreets(q, r).map(x => x.street);
+  for (const q of ['rue basse', 'basse rue', 'basse', 'bass', 'rue bass', 'bas rue'])
+    assert.deepEqual(s(q).slice(0, 2), ['Rue Basse', 'Rue Basse Flandre'], q);
+  assert.equal(s('eglise rue')[0], "Rue de l'Eglise");
+  assert.equal(s('egl')[0], "Rue de l'Eglise");
+  assert.equal(s('eglise')[0], "Rue de l'Eglise");                           // le « e » final ne fait plus perdre la rue
+  assert.equal(s('communale place')[0], 'Place Communale');
+  assert.equal(s('rue le')[0], 'Rue de Lennery');                            // « le » = début de « Lennery »
+  assert.equal(s('grande rue')[0], 'Grande Rue');
+  assert.equal(s('rue grande')[0], 'Grande Rue');
 });

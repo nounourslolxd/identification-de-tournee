@@ -295,6 +295,48 @@ export function searchLocality(q, ranges, index) {
 const STREET_TYPE = /^(rue|ruelle|avenue|av|place|allee|chemin|route|quartier|boulevard|bd|impasse|chaussee|clos|sentier|cite|residence|tienne|square|quai|dreve|voie|cour|passage|straat|laan|steenweg|weg|plein)\s+/;
 const streetCore = s => s.replace(STREET_TYPE, '');
 
+/* ----- Recherche de rues : mots comparés un à un, dans n'importe quel ordre ----- */
+const ARTICLE = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'l', 'd', 'a', 'au', 'aux', 'en', 'et', 'sur', 'sous', 'lez']);
+/** Mots d'un texte, en minuscules, sans accents ni ponctuation (les articles sont gardés : « l'Église » → l, eglise). */
+export const words = s => String(s ?? '').toLowerCase()
+  .normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/ß/g, 'ss')
+  .replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean)
+  .map(w => ROMAN[w] ?? w);                                       // « Albert 1er » = « Albert Ier »
+const ROMAN = { '1er': 'ier', '1re': 'ire', '2e': 'ii', '2eme': 'ii', '3e': 'iii', '3eme': 'iii' };
+
+/** Qualité d'un mot tapé face à un mot de la rue : 1 identique, 0,85 début du mot, 0,6 faute légère, 0 sinon. */
+function wordMatch(q, s) {
+  if (q === s) return 1;
+  if (s.startsWith(q)) return 0.85;
+  if (q.length >= 4 && (simNorm(s, q) >= 0.75 || (s.length >= 4 && simNorm(s.slice(0, q.length), q) >= 0.75))) return 0.6;
+  return 0;
+}
+
+/**
+ * Note d'une rue pour les mots exigés (`need`) et facultatifs (`bonus`) ; 0 si un mot exigé manque.
+ * Chaque mot de la rue ne sert qu'une fois. La note monte avec la qualité des correspondances et avec la part
+ * des mots de la rue couverts : « basse rue » → « Rue Basse » (1) passe devant « Rue Basse Flandre ».
+ */
+export function streetScore(need, bonus, sw) {
+  const used = new Set();
+  const take = q => {
+    let best = 0, at = -1;
+    sw.forEach((s, i) => { if (used.has(i)) return; const m = wordMatch(q, s); if (m > best) { best = m; at = i; } });
+    if (at >= 0) used.add(at);
+    return best;
+  };
+  let quality = 0;
+  for (const q of need) { const m = take(q); if (!m) return 0; quality += m; }
+  let extra = 0;
+  for (const q of bonus) extra += take(q) ? 1 : 0;
+  const significant = sw.filter(w => !ARTICLE.has(w));
+  const covered = [...used].filter(i => !ARTICLE.has(sw[i])).length;
+  const coverage = significant.length ? covered / significant.length : 1;
+  const firstMatches = need.length && sw.find(w => !ARTICLE.has(w))?.startsWith(need[0]) ? 0.03 : 0;
+  return Math.min(1, 0.5 + 0.4 * (quality / Math.max(1, need.length)) + 0.1 * coverage + 0.02 * extra + firstMatches);
+}
+
 /**
  * Recherche de rues dans le tableau, par n'importe quels mots du nom, dans n'importe quel ordre, même commencés :
  * « rue de l'hôtel de ville » est trouvée par « hotel », « ville », « hot vil », « rue de »… et avec une faute légère
@@ -303,29 +345,24 @@ const streetCore = s => s.replace(STREET_TYPE, '');
  */
 export function searchStreets(q, ranges, limit = 40) {
   const cp = String(q ?? '').match(/\b\d{4}\b/)?.[0] ?? '';
-  const nq = norm(String(q ?? '').replace(/\b\d{4}\b/, ''));
-  if (nq.length < 2) return [];
-  const qw = nq.split(' ').filter(Boolean);
+  const query = String(q ?? '').replace(/\b\d{4}\b/, '');
+  const qTokens = words(query);
+  if (!qTokens.length || qTokens.join('').length < 2) return [];
+  // Les articles tapés (« de », « la », « le »…) ne sont pas exigés : « rue de l'église » = « église rue ».
+  // Mais le DERNIER mot tapé est peut-être un début de mot (« le » → Lemaire, « de » → Defosse) : il compte s'il
+  // correspond à un mot de la rue, sans exclure les autres. Si on n'a tapé que des articles, le dernier est exigé.
+  const last = qTokens.length - 1;
+  let need = qTokens.filter((w, i) => !ARTICLE.has(w) && i !== last);
+  let bonus = qTokens.filter((w, i) => i === last || ARTICLE.has(w));
+  if (!ARTICLE.has(qTokens[last])) { need = [...need, qTokens[last]]; bonus = bonus.filter(w => w !== qTokens[last]); }
+  else if (!need.length) { need = [qTokens[last]]; bonus = []; }
   const byStreet = new Map();
   for (const r of ranges) {
     if (cp && r.cp !== cp) continue;
     const key = r.cp + '|' + r.street;
     let hit = byStreet.get(key);
     if (hit === undefined) {
-      const ns = norm(r.street), sw = ns.split(' ').filter(Boolean);
-      let score = 0;
-      if (ns === nq) score = 1;
-      else {
-        // Chaque mot tapé doit être le début d'un mot de la rue (« hot » → hôtel), ou lui ressembler s'il est assez long.
-        let prefix = 0, fuzzy = 0;
-        for (const w of qw) {
-          if (sw.some(x => x.startsWith(w))) prefix++;
-          else if (w.length >= 4 && sw.some(x => simNorm(x, w) >= 0.75 || (x.length >= 4 && simNorm(x.slice(0, w.length), w) >= 0.75))) fuzzy++;
-        }
-        if (prefix === qw.length) score = sw[0].startsWith(qw[0]) ? 0.96 : 0.95;   // « place » : les places d'abord
-        else if (prefix + fuzzy === qw.length) score = 0.85;
-        else score = Math.max(simNorm(ns, nq), simNorm(streetCore(ns), streetCore(nq)) * 0.97) >= 0.8 ? 0.8 : 0;
-      }
+      const score = streetScore(need, bonus, words(r.street));
       hit = score ? { cp: r.cp, street: r.street, score, tours: new Map() } : null;
       byStreet.set(key, hit);
     }
