@@ -3,7 +3,7 @@ import { state, setHist, effectiveRanges } from './store.js';
 import { parseAddr, match, isFound, confidence, cls, clsGlobal, checkCity, localityIndex } from './match.js';
 import { createScanner, SHARP, log } from './scanner.js';
 import { warmup } from './ocr.js';
-import { readAddress, cancelled } from './reader.js';
+import { readAddress, cancelled, labelSample } from './reader.js';
 import { fullIndex } from './postcodes.js';
 import * as backend from './backend.js';
 
@@ -52,6 +52,8 @@ export const msgHtml = (text, kind = '') => `<div class="msg ${kind}">${esc(text
  * Traite une adresse lue : texte brut (Tesseract / saisie) ou adresse déjà analysée par le serveur.
  * `info` : { via, handwritten, corrections, candidates, numberInRange, warn } pour l'affichage.
  */
+const sampleAddr = a => ({ num: a.num, street: a.street, cp: a.cp, city: a.city });
+
 export function process(input, thumb = '', info = {}) {
   const ranges = effectiveRanges();
   let a = typeof input === 'string' ? parseAddr(input) : fromServer(input);
@@ -67,7 +69,10 @@ export function process(input, thumb = '', info = {}) {
   }
   if (a.foreign || /^\d{5}$/.test(a.cp)) r = null;                 // adresse à l'étranger : aucune tournée
   const found = isFound(r), score = confidence(r);
-  const it = { id: Date.now(), t: new Date().toLocaleTimeString('fr-BE'), a, tournee: found ? r.e.tournee : null, score, thumb, raw: a.raw, hand: !!info.handwritten };
+  const it = { id: Date.now(), t: new Date().toLocaleTimeString('fr-BE'), a, tournee: found ? r.e.tournee : null, score, thumb, raw: a.raw, hand: !!info.handwritten,
+    ...(input?.sample ? { sample: input.sample } : {}) };
+  // Exemple d'entraînement : l'adresse retenue, confirmée par le tableau si la confiance est haute.
+  if (it.sample) labelSample(it.sample, { ...sampleAddr(a), tournee: it.tournee }, found && score >= 0.9 ? 'tableau' : 'lu');
   setHist([it, ...state.hist]);
   const html = viewHtml(a, r);
   $('#ov').innerHTML = html; $('#ov').classList.add('on');
@@ -84,6 +89,7 @@ export async function learn(id, tournee) {
   if (it.a.num == null || !it.a.street || !it.a.cp) return { ok: false, msg: 'Adresse incomplète (n°, rue, code postal) : impossible d\'apprendre.' };
   const res = await backend.addLearned({ cp: it.a.cp, city: it.a.city, street: it.a.street, from_n: it.a.num, to_n: it.a.num, tournee });
   setHist(state.hist.map(h => (h.id == id ? { ...h, tournee, score: 1, fixed: 1 } : h)));
+  if (it.sample) labelSample(it.sample, { ...sampleAddr(it.a), tournee }, 'facteur');
   return { ok: true, msg: `Appris : n°${it.a.num} ${it.a.street} → tournée ${tournee}` + (res === 'queued' ? ' (sera envoyé au retour du réseau)' : '') };
 }
 

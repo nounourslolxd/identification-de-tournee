@@ -53,6 +53,16 @@ async function call(path, { method = 'GET', body } = {}) {
     return data;
   } finally { clearTimeout(t); }
 }
+/* ----- « Aider à entraîner » : le PC garde les images lues et l'adresse retenue (désactivé par défaut) ----- */
+const KEEP = 'keepSamples';
+export const keepSamples = () => { try { return localStorage.getItem(KEEP) === '1'; } catch { return false; } };
+export const setKeepSamples = on => { try { localStorage.setItem(KEEP, on ? '1' : '0'); } catch { /* stockage indisponible */ } };
+/** Adresse retenue pour un exemple gardé. status : 'lu' | 'tableau' | 'facteur'. Sans effet si l'envoi échoue. */
+export const labelSample = (id, label, status) =>
+  call('/sample?id=' + encodeURIComponent(id), { method: 'POST', body: { label, status } }).catch(e => console.warn('Exemple', e.message));
+/** { enabled, total, lu, tableau, facteur } */
+export const sampleStats = () => call('/samples');
+
 /** Tableau conservé sur le serveur : { text, checks, updated }. */
 export const getBoard = () => call('/board');
 export const putBoard = board => call('/board', { method: 'PUT', body: board });
@@ -82,7 +92,7 @@ async function readOnServer(canvas, signal) {
     const res = await fetch(serverUrl + '/read', {
       method: 'POST',
       signal: ctrl.signal,
-      headers: { 'Content-Type': 'image/jpeg', ...auth },
+      headers: { 'Content-Type': 'image/jpeg', ...auth, ...(keepSamples() ? { 'X-Keep-Sample': '1' } : {}) },
       body: await toJpeg(canvas),
     });
     const data = await res.json().catch(() => ({}));

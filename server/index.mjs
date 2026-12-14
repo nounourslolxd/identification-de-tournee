@@ -5,8 +5,11 @@
 //   GET  /auth   vérifie le code d'accès (réglages de l'application)
 //   GET|PUT /board   tableau des tournées conservé sur ce PC (server/data/board.json)
 //   GET  /streets?cps=…  rues de ces codes postaux avec leur village
+//   POST /sample?id=…    adresse retenue pour un exemple d'entraînement ; GET /samples  nombre d'exemples gardés
 // Accès : en-tête X-Access-Code (code partagé, ACCESS_CODE) ou jeton Supabase du facteur.
-// Les images sont traitées en mémoire puis oubliées : rien n'est écrit sur disque ni dans les journaux.
+// Les images sont traitées en mémoire puis oubliées, sauf si le téléphone a activé « Aider à entraîner »
+// (en-tête X-Keep-Sample: 1) : l'image est alors gardée sur ce PC seulement, dans server/data/samples/ (voir samples.mjs).
+// Jamais d'adresse ni d'image dans les journaux.
 import http from 'node:http';
 import { readFileSync, existsSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -17,6 +20,7 @@ import { createVision } from './vision.mjs';
 import { readLetter } from './pipeline.mjs';
 import { TABLE_PROMPT, parseModelRows, resolveRows } from './board.mjs';
 import { parseTable } from '../src/js/match.js';
+import { createSamples } from './samples.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -44,7 +48,10 @@ const cfg = {
   gazetteer: env.GAZETTEER_PATH || join(here, 'data', 'gazetteer.json'),
   maxBytes: +(env.MAX_IMAGE_BYTES || 6 * 1024 * 1024),
   perMinute: +(env.RATE_PER_MINUTE || 30),
+  keepSamples: env.KEEP_SAMPLES !== '0',             // 0 = refuser de garder des exemples, même si un téléphone le demande
+  samplesDir: env.SAMPLES_DIR || join(here, 'data', 'samples'),
 };
+const samples = createSamples(cfg.samplesDir);
 if (!cfg.supabaseUrl && !cfg.accessCode && !cfg.allowAnonymous) {
   console.error('✘ Aucune protection : définissez ACCESS_CODE (code partagé), SUPABASE_URL (comptes des facteurs), ou ALLOW_ANONYMOUS=1 pour un essai sur ce PC.');
   process.exit(1);
@@ -168,7 +175,7 @@ function cors(req, res) {
   if (o && (cfg.origins.includes(o) || cfg.origins.includes('*'))) {
     res.setHeader('Access-Control-Allow-Origin', o);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Access-Code');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Access-Code, X-Keep-Sample');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
     res.setHeader('Access-Control-Max-Age', '600');
     // Chrome exige cet accord quand un site public appelle une adresse privée (PC joint par son adresse Tailscale).
@@ -217,6 +224,18 @@ const server = http.createServer(async (req, res) => {
       const cps = (new URL(req.url, 'http://x').searchParams.get('cps') || '').split(',').filter(s => /^\d{4}$/.test(s)).slice(0, 80);
       return send(res, 200, { streets: cps.flatMap(cp => gaz.streetsIn(cp).map(s => ({ cp, ...s }))) });
     }
+    // Exemples d'entraînement : le téléphone envoie l'adresse retenue après comparaison au tableau.
+    if (path === '/samples' && req.method === 'GET') {
+      if (!(await authenticate(req))) return send(res, 401, { error: 'Code d\'accès refusé' });
+      return send(res, 200, { enabled: cfg.keepSamples, ...samples.stats() });
+    }
+    if (path === '/sample' && req.method === 'POST') {
+      if (!(await authenticate(req))) return send(res, 401, { error: 'Code d\'accès refusé' });
+      let body;
+      try { body = JSON.parse((await readBody(req)).toString('utf8')); } catch { return send(res, 400, { error: 'JSON attendu' }); }
+      const ok = samples.label(new URL(req.url, 'http://x').searchParams.get('id'), body?.label, body?.status);
+      return send(res, ok ? 200 : 404, ok ? { ok: true } : { error: 'Exemple inconnu' });
+    }
     const table = path === '/table';
     if (req.method !== 'POST' || (path !== '/read' && !table)) return send(res, 404, { error: 'Introuvable' });
 
@@ -241,6 +260,10 @@ const server = http.createServer(async (req, res) => {
     const out = await readLetter({ image, mime, vision, gaz, secondPass: cfg.secondPass });
     const { timing: t } = out;
     console.log(`lecture ${out.ms} ms (modèle ${t.read}, correction ${t.correct}, 2e passage ${t.choose}) · jetons ${t.tokens?.in ?? '?'}→${t.tokens?.out ?? '?'} · manuscrit=${out.handwritten} · corrections=${out.corrections.length}`); // jamais l'adresse ni l'image
+    if (cfg.keepSamples && req.headers['x-keep-sample'] === '1') {
+      const id = samples.save(image, mime, { ...out, raw: out.raw });
+      if (id) { out.sample = id; console.log('exemple d\'entraînement gardé'); }
+    }
     return send(res, 200, out);
   } catch (e) {
     console.error('Erreur :', e.message);

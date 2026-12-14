@@ -74,14 +74,17 @@ Relancez l'import de temps en temps (nouvelles rues). Chaque correction est affi
 - Chaque tournée **apprise** par un facteur ajoute une rue au tableau, et donc au répertoire du serveur, au prochain rafraîchissement.
 - Les localités desservies sont données au modèle comme indice, ce qui aide à déchiffrer une écriture difficile.
 - Pour aller plus loin : mesurez avec `bench.html`, puis essayez un modèle plus gros. Vous pouvez aussi affiner (*fine-tune*)
-  le modèle sur des jeux de données manuscrites ouverts (IAM, RIMES pour le français). Les photos de vos lettres ne
-  sont pas conservées : il faudrait les collecter à part, avec un accord explicite.
+  le modèle sur des jeux de données manuscrites ouverts (IAM, RIMES pour le français). Pour un petit modèle spécialisé
+  qui lit sur le téléphone, voir `training/README.md` : les lettres réelles ne sont gardées que si un téléphone active
+  « Garder les lettres lues sur mon PC » dans ses réglages.
 
 ## Sécurité et vie privée
 - Seuls les facteurs connectés peuvent appeler le serveur : leur jeton Supabase est vérifié à chaque appel (cache de 5 min).
   `ALLOWED_ORIGINS` limite les appels à l'adresse de l'application, et le débit est limité par utilisateur (`RATE_PER_MINUTE`).
-- Les images sont traitées **en mémoire uniquement**. Elles ne sont jamais écrites sur disque, et les journaux ne
-  contiennent ni l'image ni l'adresse, seulement la durée et le nombre de corrections.
+- Les images sont traitées **en mémoire uniquement**, sauf si le téléphone a activé « Garder les lettres lues sur mon PC »
+  (désactivé par défaut) : l'image et l'adresse retenue sont alors gardées dans `server/data/samples/`, sur ce PC
+  seulement, pour entraîner le modèle spécialisé. `KEEP_SAMPLES=0` dans `server/.env` refuse tout enregistrement.
+  Les journaux ne contiennent jamais l'image ni l'adresse, seulement la durée et le nombre de corrections.
 - Le modèle tourne chez vous : aucune image n'est envoyée à un tiers.
 - La seule clé Supabase utilisée par le serveur est la clé `anon`, jamais la clé `service_role`.
 

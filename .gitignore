@@ -6,3 +6,6 @@ src/js/config.js
 server/data/
 .DS_Store
 .claude/
+training/out/
+training/fonts/
+__pycache__/

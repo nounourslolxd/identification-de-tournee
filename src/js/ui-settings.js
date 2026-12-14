@@ -1,7 +1,7 @@
 // Réglages : adresse du serveur de lecture et code d'accès, enregistrés sur ce téléphone uniquement.
 // Rien de secret n'est écrit dans le site ni dans l'APK : chaque téléphone est réglé une fois, à la main.
 import { $ } from './util.js';
-import { readerSettings, saveReaderSettings, testReaderServer, hasReaderServer } from './reader.js';
+import { readerSettings, saveReaderSettings, testReaderServer, hasReaderServer, keepSamples, setKeepSamples, sampleStats } from './reader.js';
 import { syncBoardFromServer } from './ui-table.js';
 import { cameraLog } from './scanner.js';
 
@@ -24,6 +24,20 @@ export function initSettings() {
   $('#camdiag').addEventListener('toggle', showLog);
   document.querySelector('[data-t=rg]').addEventListener('click', showLog);
   $('#lensreset').onclick = () => { try { localStorage.removeItem('badLenses'); } catch { /* */ } showLog(); };
+  // Exemples d'entraînement : interrupteur et compte des lettres gardées sur le PC.
+  const keep = $('#setkeep'), kmsg = $('#keepmsg');
+  const showKeep = async () => {
+    keep.checked = keepSamples();
+    if (!keep.checked || !hasReaderServer()) { kmsg.textContent = keep.checked ? 'Réglez d\'abord le serveur de lecture.' : ''; return; }
+    try {
+      const s = await sampleStats();
+      kmsg.textContent = !s.enabled ? 'Le PC refuse de garder des exemples (KEEP_SAMPLES=0).'
+        : `${s.total} lettre${s.total > 1 ? 's' : ''} gardée${s.total > 1 ? 's' : ''} : ${s.facteur} confirmée${s.facteur > 1 ? 's' : ''} à la main, ${s.tableau} par le tableau, ${s.lu} à vérifier.`;
+    } catch { kmsg.textContent = 'Compte indisponible : serveur injoignable.'; }
+  };
+  keep.onchange = () => { setKeepSamples(keep.checked); showKeep(); };
+  document.querySelector('[data-t=rg]').addEventListener('click', showKeep);
+  showKeep();
   const v = document.querySelector('meta[name=app-version]')?.content;
   $('#appver').textContent = v ? 'Version ' + v : '';
   $('#setsave').onclick = async () => {
