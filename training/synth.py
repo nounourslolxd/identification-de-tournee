@@ -35,6 +35,8 @@ HAND = ["Inkfree.ttf", "segoepr.ttf", "segoesc.ttf", "mvboli.ttf", "BRADHITC.TTF
         "ITCKRIST.TTF", "comic.ttf", "comici.ttf", "Gabriola.ttf"]
 PRINT = ["arial.ttf", "calibri.ttf", "times.ttf", "cour.ttf", "verdana.ttf", "consola.ttf", "tahoma.ttf",
          "georgia.ttf", "segoeui.ttf", "arialbd.ttf"]
+# Polices jamais vues à l'entraînement, pour mesurer honnêtement la lecture d'une écriture inconnue.
+HELDOUT = {"LHANDW.TTF", "segoesc.ttf", "georgia.ttf"}
 HAND_WORDS = re.compile(r"hand|script|writ|marker|kalam|caveat|shadows|indie|patrick|gloria|rock|sacramento|dancing|homemade|reenie|nanum|cursive", re.I)
 
 FIRST = ["Jean", "Marie", "Luc", "Sophie", "Pierre", "Anne", "Michel", "Nathalie", "Philippe", "Isabelle", "Marc",
@@ -156,9 +158,22 @@ def render(rng, lines, fonts):
         lx = x0 + (rng.randint(-25, 40) if hand else 0)
         ly = y + i * gap + (rng.randint(-6, 6) if hand else 0)
         f = font if not hand else ImageFont.truetype(str(fpath), max(18, size + rng.randint(-4, 4)))
-        draw.text((lx, ly), text, font=f, fill=ink + (255,))
-        bx = draw.textbbox((lx, ly), text, font=f)
-        boxes.append([bx[0], bx[1], bx[2], bx[3]])
+        if hand and rng.random() < 0.7:
+            # Écriture moins régulière qu'une police : chaque lettre un peu décalée, espacement irrégulier.
+            x, bx = lx, None
+            drift = 0.0
+            for ch in text:
+                drift = max(-6, min(6, drift + rng.uniform(-1.2, 1.2)))
+                pos = (x, ly + drift + rng.uniform(-1.5, 1.5))
+                draw.text(pos, ch, font=f, fill=ink + (255,))
+                b = draw.textbbox(pos, ch, font=f) if ch.strip() else None
+                if b:
+                    bx = b if bx is None else (min(bx[0], b[0]), min(bx[1], b[1]), max(bx[2], b[2]), max(bx[3], b[3]))
+                x += f.getlength(ch) * rng.uniform(0.88, 1.12)
+        else:
+            draw.text((lx, ly), text, font=f, fill=ink + (255,))
+            bx = draw.textbbox((lx, ly), text, font=f)
+        boxes.append([round(bx[0]), round(bx[1]), round(bx[2]), round(bx[3])])
     block = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
     if block[2] > w - 10:                                                     # ligne trop longue : on recommence plus petit
         return None
@@ -208,18 +223,24 @@ def main():
                     help="tableau de tri : ses rues sont tirées une fois sur deux")
     ap.add_argument("--fonts", type=Path, default=ROOT / "training" / "fonts")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--start", type=int, default=1, help="numéro de la première image (plusieurs générateurs en parallèle)")
+    ap.add_argument("--heldout", choices=["exclude", "only"],
+                    help="polices de test (%s) : 'exclude' pour l'entraînement, 'only' pour la mesure" % ", ".join(HELDOUT))
     a = ap.parse_args()
 
     rng = random.Random(a.seed)
     np.random.seed(a.seed)
     fonts = load_fonts(a.fonts)
+    if a.heldout:
+        fonts = [f for f in fonts if (f[0].name in HELDOUT) == (a.heldout == "only")]
     streets, favored = load_streets(a.gazetteer, a.board)
     (a.out / "images").mkdir(parents=True, exist_ok=True)
     print(f"{len(streets)} rues belges, dont {len(favored)} du tableau · {len(fonts)} polices "
           f"({sum(h for _, h in fonts)} manuscrites)")
     with open(a.out / "labels.jsonl", "w", encoding="utf8") as out:
-        n = 0
-        while n < a.count:
+        n, last = 0, a.start + a.count - 1
+        n = a.start - 1
+        while n < last:
             lines, addr = pick_address(rng, streets, favored)
             r = render(rng, lines, fonts)
             if r is None:
@@ -231,8 +252,8 @@ def main():
             out.write(json.dumps({"file": name, "lines": lines, "boxes": boxes, **addr, "hand": hand, "font": font},
                                  ensure_ascii=False) + "\n")
             if n % 500 == 0:
-                print(f"  {n}/{a.count}")
-    print(f"✔ {n} images dans {a.out}")
+                print(f"  {n}/{last}", flush=True)
+    print(f"✔ {a.count} images dans {a.out}")
 
 
 if __name__ == "__main__":

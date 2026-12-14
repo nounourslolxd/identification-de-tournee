@@ -9,3 +9,4 @@ server/data/
 training/out/
 training/fonts/
 __pycache__/
+training/.venv/
