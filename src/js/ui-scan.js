@@ -26,6 +26,7 @@ export function readInfoHtml(info = {}) {
   if (info.warn) bits.push(`⚠ ${esc(info.warn)}. ${info.model ? 'Lecture faite sur le téléphone.' : 'Lecture sur le téléphone (imprimé seulement).'}`);
   for (const c of info.corrections ?? []) bits.push('✎ ' + esc(c));
   if (info.model && info.raw) bits.push('Texte lu : ' + esc(info.raw.split('\n').join(' / ')));
+  if (info.ms) bits.push(`Durée : ${(info.ms / 1000).toFixed(1).replace('.', ',')} s` + (info.phoneMs ? ` (téléphone ${(info.phoneMs / 1000).toFixed(1).replace('.', ',')} s)` : ''));
   if (info.candidates?.length) bits.push('Rues possibles : ' + info.candidates.map(c => esc(c.street)).join(', '));
   if (info.numberInRange === false) bits.push('⚠ Numéro inconnu dans les bases d\'adresses pour cette rue');
   if (!info.via && !bits.length) return '';
@@ -109,9 +110,11 @@ let prefetched = false;
  * Précharge le lecteur du téléphone (petit modèle ; Tesseract seulement s'il ne se charge pas),
  * pour le mode hors ligne, sauf en économie de données / réseau mobile.
  */
+const native = !!window.Capacitor?.isNativePlatform?.();
 export function maybePrefetch() {
   const c = navigator.connection;
-  if (prefetched || !navigator.onLine || c?.saveData || c?.type === 'cellular') return;
+  // Dans l'APK les fichiers sont sur le téléphone : on charge toujours. Sur le site : pas en données mobiles.
+  if (prefetched || (!native && (!navigator.onLine || c?.saveData || c?.type === 'cellular'))) return;
   prefetched = true;
   loadLocalReader().catch(e => {
     console.warn('Préchargement du lecteur du téléphone', e);
@@ -119,8 +122,14 @@ export function maybePrefetch() {
   }).catch(e => { prefetched = false; console.warn('Préchargement OCR', e); });
 }
 
-/** La lecture du téléphone suffit-elle ? Tournée trouvée avec au moins 90 % de confiance. */
-const goodEnough = addr => { const r = match(fromServer(addr), effectiveRanges()); return isFound(r) && confidence(r) >= 0.9; };
+/**
+ * La lecture du téléphone suffit-elle ? Tournée trouvée avec au moins 90 % de confiance,
+ * ou adresse à l'étranger (code postal à 5 chiffres) bien lue : il n'y a pas de tournée à chercher.
+ */
+const goodEnough = addr => {
+  if (/^\d{5}$/.test(addr.cp || '') && addr.city && addr.street) return true;
+  const r = match(fromServer(addr), effectiveRanges()); return isFound(r) && confidence(r) >= 0.9;
+};
 
 let current = null;   // lecture en cours, annulable par le bouton « Arrêter la lecture »
 
@@ -142,9 +151,11 @@ async function readCanvas(canvas, signal) {
   try {
     // « Arrêter la lecture » : réponse immédiate ; la lecture en cours finit en arrière-plan et son résultat est ignoré.
     const stopped = new Promise((_, ko) => own.signal.addEventListener('abort', () => ko(cancelled())));
+    const t0 = performance.now();
     const r = await Promise.race([readAddress(canvas, { signal: own.signal, ranges: effectiveRanges(), good: goodEnough }), stopped]);
+    const ms = Math.round(performance.now() - t0);
     if (own.signal.aborted) throw cancelled();
-    feedback(process(r.addr ?? r.text, t.toDataURL('image/jpeg', 0.5), { ...(r.addr ?? {}), via: r.via, warn: r.warn, model: r.model }));
+    feedback(process(r.addr ?? r.text, t.toDataURL('image/jpeg', 0.5), { ...(r.addr ?? {}), via: r.via, warn: r.warn, model: r.model, ms, phoneMs: r.phoneMs }));
   } catch (e) {
     $('#res').innerHTML = e.name === 'Cancelled' ? msgHtml('Lecture annulée.', '') : msgHtml(e.message, 'ko');
     if (e.name === 'Cancelled' && signal) throw e;     // le scanner sait alors qu'il ne doit pas verrouiller cette lettre

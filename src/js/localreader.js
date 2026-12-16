@@ -230,6 +230,9 @@ async function load() {
     ort.InferenceSession.create(base() + MODELS + 'lines.onnx', opt),
     fetch(base() + MODELS + 'charset.json').then(r => { if (!r.ok) throw new Error('charset.json ' + r.status); return r.json(); }),
   ]);
+  // Un premier passage « à vide » : le moteur prépare ses calculs maintenant plutôt qu'à la première lettre.
+  await det.run({ image: new ort.Tensor('float32', new Float32Array(IW * IH), [1, 1, IH, IW]) });
+  await rec.run({ line: new ort.Tensor('float32', new Float32Array(HEIGHT * 256), [1, 1, HEIGHT, 256]) });
   return { ort, det, rec, charset: meta.charset };
 }
 /** Charge le moteur et les modèles une seule fois (≈ 26 Mo la première fois, puis depuis le cache). */
@@ -259,7 +262,7 @@ const MAX_SIDE = 1600;
  */
 export async function readLocal(src, { signal } = {}) {
   const { ort, det, rec, charset } = await loadLocalReader();
-  const t0 = performance.now();
+  const t0 = performance.now(), t = {}, lap = k => { t[k] = Math.round(performance.now() - t0 - Object.values(t).reduce((a, b) => a + b, 0)); };
   // 1. Photo en niveaux de gris, recadrée sur l'enveloppe, côté max 1600 px.
   let W = src.width, H = src.height, gray = grayOf(src);
   const paper = paperBox(gray, W, H);
@@ -269,14 +272,18 @@ export async function readLocal(src, { signal } = {}) {
     const w2 = Math.round(W * k), h2 = Math.round(H * k);
     gray = resizeGray(gray, W, { x: 0, y: 0, w: W, h: H }, w2, h2); W = w2; H = h2;
   }
+  lap('image');
   // 2. Redressement (angle cherché sur une copie de 600 px de large).
   const sw = 600, sh = Math.max(8, Math.round(H * sw / W));
   const angle = deskewAngle(resizeGray(gray, W, { x: 0, y: 0, w: W, h: H }, sw, sh), sw, sh);
+  lap('angle');
   if (angle) gray = rotateGray(gray, W, H, angle, medianInt(gray));
+  lap('rotation');
   // 3. Repérage des lignes.
   const di = resizeGray(gray, W, { x: 0, y: 0, w: W, h: H }, IW, IH);
   const map = (await det.run({ image: inkTensor(ort, di, [1, 1, IH, IW]) })).lines.data;
   const boxes = linesFromMap(map, W, H);
+  lap('reperage');
   // 4. Lecture de chaque ligne.
   const lines = [];
   for (const b of boxes) {
@@ -287,5 +294,6 @@ export async function readLocal(src, { signal } = {}) {
     const text = decodeCTC(out.data, out.dims[0], out.dims[2], charset).trim();
     if (text) lines.push(text);
   }
-  return { lines, angle, paper: !!paper, ms: Math.round(performance.now() - t0) };
+  lap('lignes');
+  return { lines, angle, paper: !!paper, ms: Math.round(performance.now() - t0), t };
 }

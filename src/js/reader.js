@@ -91,9 +91,14 @@ export function toJpeg(canvas, max = MAX_SIDE, quality = 0.85) {
 /** Erreur « lecture annulée par le facteur » (distincte d'un délai dépassé). */
 export const cancelled = () => Object.assign(new Error('Lecture annulée'), { name: 'Cancelled' });
 
-async function readOnServer(canvas, signal) {
+// Serveur injoignable (PC éteint, pas de réseau) : on ne le réessaie pas avant 2 minutes,
+// pour ne pas faire attendre chaque lettre.
+let serverDownUntil = 0;
+const serverUp = () => Date.now() >= serverDownUntil;
+
+async function readOnServer(canvas, signal, timeout = TIMEOUT) {
   const auth = await authHeaders();
-  const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), TIMEOUT);
+  const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), timeout);
   const stop = () => ctrl.abort();
   signal?.addEventListener('abort', stop);
   try {
@@ -104,10 +109,13 @@ async function readOnServer(canvas, signal) {
       body: await toJpeg(canvas),
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status >= 502) serverDownUntil = Date.now() + 120000;          // passerelle sans PC derrière
     if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+    serverDownUntil = 0;
     return data;
   } catch (e) {
     if (signal?.aborted) throw cancelled();
+    if (e.name === 'AbortError' || e instanceof TypeError) serverDownUntil = Date.now() + 120000;
     throw e;
   } finally { clearTimeout(t); signal?.removeEventListener('abort', stop); }
 }
@@ -142,7 +150,7 @@ export async function readTablePiece(blob, zone = []) {
  */
 export async function readAddress(canvas, { signal, ranges = [], good = () => false } = {}) {
   let warn = '', local = null;
-  const online = serverUrl && navigator.onLine !== false;
+  const online = serverUrl && navigator.onLine !== false && serverUp();
   if (readMode() === 'phone' || !online) {
     try {
       const r = await readLocal(canvas, { signal });
@@ -156,7 +164,8 @@ export async function readAddress(canvas, { signal, ranges = [], good = () => fa
     }
   }
   if (online) {
-    try { return { addr: await readOnServer(canvas, signal), via: local ? 'serveur (après le téléphone)' : 'serveur' }; }
+    // Avec une lecture du téléphone en réserve, on n'attend pas le serveur plus de 12 s.
+    try { return { addr: await readOnServer(canvas, signal, local && !local.empty ? 12000 : TIMEOUT), via: local ? 'serveur (après le téléphone)' : 'serveur', phoneMs: local?.ms }; }
     catch (e) {
       if (e.name === 'Cancelled') throw e;
       console.warn('Serveur de lecture', e);
