@@ -1,6 +1,8 @@
-// Lecture d'une lettre : serveur de vision auto-hébergé (manuscrit + imprimé) si configuré et joignable,
-// sinon Tesseract sur le téléphone (imprimé seulement, fonctionne hors ligne).
+// Lecture d'une lettre. Par défaut : petit modèle spécialisé sur le téléphone (manuscrit + imprimé, hors ligne) ;
+// en cas de doute, serveur de vision auto-hébergé s'il est réglé et joignable. Tesseract en dernier recours.
 import { ocr } from './ocr.js';
+import { readLocal, loadLocalReader } from './localreader.js';
+import { parseLines } from './match.js';
 import { accessToken } from './backend.js';
 
 // Adresse du serveur : celle saisie dans les réglages de ce téléphone, sinon celle fixée à la construction du site.
@@ -53,6 +55,12 @@ async function call(path, { method = 'GET', body } = {}) {
     return data;
   } finally { clearTimeout(t); }
 }
+/* ----- Où lire : 'phone' (téléphone d'abord, serveur si doute ; défaut) ou 'server' (toujours le serveur) ----- */
+const MODE = 'readMode';
+export const readMode = () => { try { return localStorage.getItem(MODE) === 'server' ? 'server' : 'phone'; } catch { return 'phone'; } };
+export const setReadMode = m => { try { localStorage.setItem(MODE, m === 'server' ? 'server' : 'phone'); } catch { /* stockage indisponible */ } };
+export { loadLocalReader };
+
 /* ----- « Aider à entraîner » : le PC garde les images lues et l'adresse retenue (désactivé par défaut) ----- */
 const KEEP = 'keepSamples';
 export const keepSamples = () => { try { return localStorage.getItem(KEEP) === '1'; } catch { return false; } };
@@ -127,19 +135,34 @@ export async function readTablePiece(blob, zone = []) {
 }
 
 /**
- * Retourne { addr, via: 'serveur' } (adresse déjà analysée et corrigée par le serveur)
- * ou { text, via: 'téléphone', warn? } (texte brut Tesseract, à passer à parseAddr).
+ * Retourne { addr, via } : adresse prête pour l'affichage (téléphone ou serveur),
+ * ou { text, via: 'téléphone', warn? } : texte brut Tesseract (dernier recours), à passer à parseAddr.
+ * `ranges` : plages du tableau, pour choisir la bonne ligne de rue. `good(addr)` : la lecture du téléphone
+ * suffit-elle (tournée trouvée avec assez de confiance) ? Sinon on demande au serveur, s'il est joignable.
  */
-export async function readAddress(canvas, { signal } = {}) {
-  let warn = '';
-  if (serverUrl && navigator.onLine !== false) {
-    try { return { addr: await readOnServer(canvas, signal), via: 'serveur' }; }
+export async function readAddress(canvas, { signal, ranges = [], good = () => false } = {}) {
+  let warn = '', local = null;
+  const online = serverUrl && navigator.onLine !== false;
+  if (readMode() === 'phone' || !online) {
+    try {
+      const r = await readLocal(canvas, { signal });
+      if (signal?.aborted) throw cancelled();
+      local = { addr: { ...parseLines(r.lines, ranges), raw: r.lines.join('\n') }, via: 'téléphone', model: true, ms: r.ms };
+      if (!online || good(local.addr)) return local;
+    } catch (e) {
+      if (e.name === 'Cancelled') throw e;
+      console.warn('Lecteur du téléphone', e);
+    }
+  }
+  if (online) {
+    try { return { addr: await readOnServer(canvas, signal), via: local ? 'serveur (après le téléphone)' : 'serveur' }; }
     catch (e) {
       if (e.name === 'Cancelled') throw e;
       console.warn('Serveur de lecture', e);
       warn = e.name === 'AbortError' ? 'Serveur de lecture trop lent' : 'Serveur de lecture indisponible (' + e.message + ')';
     }
   }
+  if (local) return { ...local, warn };
   if (signal?.aborted) throw cancelled();
   const text = await ocr(canvas);
   if (signal?.aborted) throw cancelled();        // Tesseract ne s'interrompt pas : son résultat est ignoré

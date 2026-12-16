@@ -1,4 +1,4 @@
-// Copie Tesseract.js (worker, noyau wasm, langue française) et le client Supabase depuis node_modules
+// Copie Tesseract.js (worker, noyau wasm, langue française), onnxruntime + le petit modèle de lecture, et le client Supabase depuis node_modules
 // vers src/vendor/, pour tout servir depuis GitHub Pages sans appel à un CDN.
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -10,6 +10,7 @@ const out = join(root, 'src', 'vendor');
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, 'tesseract'), { recursive: true });
 mkdirSync(join(out, 'lang'), { recursive: true });
+mkdirSync(join(out, 'ort'), { recursive: true });
 
 function need(path) {
   if (!existsSync(path)) {
@@ -36,4 +37,13 @@ if (!found) { console.error('✘ fra.traineddata.gz introuvable dans @tesseract.
 copy(found, 'lang/fra.traineddata.gz');
 
 copy(nm('@supabase/supabase-js/dist/umd/supabase.js'), 'supabase.js');
+
+// Petit modèle de lecture (repérage des lignes + lecture) et son moteur onnxruntime (wasm, 1 fil).
+// Les modèles sont rangés par version (models/v1/…) : une nouvelle version change d'adresse, donc de cache.
+// Module renommé en .js : certains serveurs (dont celui de l'APK) ne servent pas .mjs comme du JavaScript.
+// La version « bundle » contient déjà le code de liaison : seul le .wasm est chargé à côté.
+copy(nm('onnxruntime-web/dist/ort.wasm.bundle.min.mjs'), 'ort/ort.wasm.bundle.min.js');
+copy(nm('onnxruntime-web/dist/ort-wasm-simd-threaded.wasm'), 'ort/ort-wasm-simd-threaded.wasm');
+cpSync(need(join(root, 'models')), join(out, 'models'), { recursive: true });
+console.log('  ✓ models/');
 console.log('Vendor OK');

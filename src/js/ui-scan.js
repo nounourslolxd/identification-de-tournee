@@ -3,7 +3,7 @@ import { state, setHist, effectiveRanges } from './store.js';
 import { parseAddr, match, isFound, confidence, cls, clsGlobal, checkCity, localityIndex } from './match.js';
 import { createScanner, SHARP, log } from './scanner.js';
 import { warmup } from './ocr.js';
-import { readAddress, cancelled, labelSample } from './reader.js';
+import { readAddress, cancelled, labelSample, readMode, loadLocalReader } from './reader.js';
 import { fullIndex } from './postcodes.js';
 import * as backend from './backend.js';
 
@@ -23,7 +23,7 @@ export function viewHtml(a, r) {
 /** Détails de lecture (repliés) : moteur, manuscrit, corrections apportées par les bases d'adresses. */
 export function readInfoHtml(info = {}) {
   const bits = [];
-  if (info.warn) bits.push(`⚠ ${esc(info.warn)}. Lecture sur le téléphone (imprimé seulement).`);
+  if (info.warn) bits.push(`⚠ ${esc(info.warn)}. ${info.model ? 'Lecture faite sur le téléphone.' : 'Lecture sur le téléphone (imprimé seulement).'}`);
   for (const c of info.corrections ?? []) bits.push('✎ ' + esc(c));
   if (info.candidates?.length) bits.push('Rues possibles : ' + info.candidates.map(c => esc(c.street)).join(', '));
   if (info.numberInRange === false) bits.push('⚠ Numéro inconnu dans les bases d\'adresses pour cette rue');
@@ -104,13 +104,22 @@ export function initLearnHandler(onDone) {
 }
 
 let prefetched = false;
-/** Précharge Tesseract + langue (utile au mode hors ligne), sauf en économie de données / réseau mobile. */
+/**
+ * Précharge le lecteur du téléphone (petit modèle ; Tesseract seulement s'il ne se charge pas),
+ * pour le mode hors ligne, sauf en économie de données / réseau mobile.
+ */
 export function maybePrefetch() {
   const c = navigator.connection;
   if (prefetched || !navigator.onLine || c?.saveData || c?.type === 'cellular') return;
   prefetched = true;
-  warmup().catch(e => { prefetched = false; console.warn('Préchargement OCR', e); });
+  loadLocalReader().catch(e => {
+    console.warn('Préchargement du lecteur du téléphone', e);
+    return warmup();
+  }).catch(e => { prefetched = false; console.warn('Préchargement OCR', e); });
 }
+
+/** La lecture du téléphone suffit-elle ? Tournée trouvée avec au moins 90 % de confiance. */
+const goodEnough = addr => { const r = match(fromServer(addr), effectiveRanges()); return isFound(r) && confidence(r) >= 0.9; };
 
 let current = null;   // lecture en cours, annulable par le bouton « Arrêter la lecture »
 
@@ -132,9 +141,9 @@ async function readCanvas(canvas, signal) {
   try {
     // « Arrêter la lecture » : réponse immédiate ; la lecture en cours finit en arrière-plan et son résultat est ignoré.
     const stopped = new Promise((_, ko) => own.signal.addEventListener('abort', () => ko(cancelled())));
-    const r = await Promise.race([readAddress(canvas, { signal: own.signal }), stopped]);
+    const r = await Promise.race([readAddress(canvas, { signal: own.signal, ranges: effectiveRanges(), good: goodEnough }), stopped]);
     if (own.signal.aborted) throw cancelled();
-    feedback(process(r.addr ?? r.text, t.toDataURL('image/jpeg', 0.5), { ...(r.addr ?? {}), via: r.via, warn: r.warn }));
+    feedback(process(r.addr ?? r.text, t.toDataURL('image/jpeg', 0.5), { ...(r.addr ?? {}), via: r.via, warn: r.warn, model: r.model }));
   } catch (e) {
     $('#res').innerHTML = e.name === 'Cancelled' ? msgHtml('Lecture annulée.', '') : msgHtml(e.message, 'ko');
     if (e.name === 'Cancelled' && signal) throw e;     // le scanner sait alors qu'il ne doit pas verrouiller cette lettre

@@ -1,4 +1,4 @@
-# Modèle de lecture spécialisé (en préparation)
+# Modèle de lecture spécialisé
 
 But : remplacer le grand modèle de vision (qwen2.5vl:7b, carte graphique nécessaire) par un **petit modèle
 qui ne sait lire que des adresses belges sur des lettres** (10 à 60 Mo), assez léger pour tourner sur le téléphone.
@@ -57,8 +57,24 @@ qu'une vraie écriture : le vrai score sur le manuscrit ne sera connu qu'avec de
 Avant le repérage, la photo est redressée (angle où l'encre forme les rangées les plus nettes) :
 sans cela, deux lignes manuscrites inclinées se touchent et sont prises pour une seule.
 
+## Dans l'application
+
+Les fichiers ONNX sont copiés dans `models/v1/` (à la racine du dépôt) et servis depuis `vendor/models/v1/`
+(`scripts/vendor.mjs`). `src/js/localreader.js` refait dans le navigateur, avec onnxruntime-web (wasm, 1 fil),
+exactement les étapes de `evaluate.py` : niveaux de gris, réduction et rotation identiques à PIL, redressement,
+repérage, lecture. Sur 30 lettres, le texte lu est identique à Python pour 28 (écarts sur un nom seulement),
+environ 180 ms par lettre dans Chrome sur PC.
+
+Réglage par défaut « Sur le téléphone d'abord » : si la tournée trouvée est sûre (≥ 90 %), on s'arrête là ;
+sinon, et si le serveur est réglé et joignable, il relit la lettre. Tesseract ne sert plus qu'en dernier recours.
+
+Nouvelle version du modèle : exporter (`export.py`), copier dans `models/v2/`, changer `MODELS` dans
+`localreader.js` (nouvelle adresse = pas de vieux modèle resté en cache).
+
+La version int8 (`quantize_dynamic`) lit aussi bien (2,4 Mo au lieu de 9,3) mais 14× plus lentement
+avec onnxruntime : on garde le modèle normal.
+
 ## Étapes suivantes
 
 - Réentraîner avec les vraies lettres collectées (statut `tableau` ou `facteur`) mélangées aux fabriquées.
 - Mesurer contre le grand modèle sur ces lettres réelles.
-- Intégrer les fichiers ONNX dans l'application (onnxruntime-web, lecture hors ligne), le serveur restant en secours.

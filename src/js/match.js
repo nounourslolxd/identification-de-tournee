@@ -197,6 +197,30 @@ export function parseAddr(t) {
 }
 
 /**
+ * Lignes lues par le petit modèle du téléphone → { num, street, cp, city, raw }.
+ * Code postal et localité : comme parseAddr. Rue : chaque ligne (sauf celle du code postal) est essayée
+ * contre le tableau des tournées, et la plus ressemblante gagne ; cela lit aussi « Kerkstraat 5 » ou
+ * une rue sans « rue/avenue ». Corrige les confusions courantes près des chiffres (1O → 10, l2 → 12).
+ */
+export function parseLines(lines, ranges = []) {
+  const a = parseAddr(lines.join('\n'));
+  if (!ranges.length) return a;
+  const cpLine = a.cp ? lines.findLastIndex(l => l.includes(a.cp)) : -1;
+  let best = null;
+  lines.forEach((l, i) => {
+    if (i === cpLine) return;
+    const fixed = l.replace(/(?<=\d)[lI|]|[lI|](?=\d)/g, '1').replace(/(?<=\d)[Oo]|[Oo](?=\d)/g, '0');
+    const n = fixed.match(/(?<!\d)(\d{1,4})(?!\d)/);
+    const street = fixed.replace(/\b(bte|bus|boite|boîte)\b.*/gi, ' ').replace(/\d+\s*[a-zA-Z]?\b/g, ' ').replace(/[,\s]+/g, ' ').trim();
+    if (street.length < 3) return;
+    const c = { ...a, street, num: n ? +n[1] : null }, r = match(c, ranges);
+    if (r && (!best || r.score > best.r.score + 1e-9)) best = { c, r };
+  });
+  const r0 = a.street ? match(a, ranges) : null;          // l'analyse classique ne garde la main que si elle fait mieux
+  return best && !(r0 && r0.score > best.r.score + 1e-9) ? best.c : a;
+}
+
+/**
  * Meilleure plage pour une adresse lue.
  * score = 50 % rue + 25 % code postal + 25 % numéro dans la plage (+0,01 de priorité aux plages apprises).
  * Le numéro ne compte que si la rue ressemble (≥ 0,8) : sur un grand tableau, un numéro « dans la plage » d'une

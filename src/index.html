@@ -111,8 +111,17 @@
 </section>
 <section id="rg">
   <h2>Réglages</h2>
+  <h3>Lecture des lettres</h3>
+  <label class="field">Où lire
+    <select id="setmode">
+      <option value="phone">Sur le téléphone d'abord, le serveur en cas de doute</option>
+      <option value="server">Toujours sur le serveur</option>
+    </select>
+  </label>
+  <p class="hint">Le téléphone lit l'imprimé et le manuscrit lui-même, sans réseau, avec un petit modèle spécialisé
+    (≈ 26 Mo téléchargés une fois). Si la tournée n'est pas sûre, il demande au serveur s'il est réglé.</p>
   <h3>Serveur de lecture</h3>
-  <p class="hint">Il lit le manuscrit et les photos du tableau. Sans lui, seul l'imprimé est lu, sur le téléphone.</p>
+  <p class="hint">Il lit les photos du tableau, et les lettres dont le téléphone n'est pas sûr.</p>
   <label class="field">Adresse du serveur
     <input id="seturl" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://mon-pc.exemple.ts.net">
   </label>
@@ -123,8 +132,8 @@
   <button class="btn primary wide" id="setsave" type="button">Enregistrer et vérifier</button>
   <h3>Aider à entraîner le modèle de lecture</h3>
   <label class="toggle"><input type="checkbox" id="setkeep"> Garder les lettres lues sur mon PC</label>
-  <p class="hint">Chaque image lue par le serveur est gardée sur votre PC, avec l'adresse retenue, pour entraîner un petit modèle
-    qui lira sur le téléphone sans serveur. Rien n'est envoyé ailleurs. Ce sont des adresses de vraies personnes : à activer seulement si c'est permis.</p>
+  <p class="hint">Chaque image lue par le serveur (toutes en mode « Toujours sur le serveur », sinon celles où le téléphone a douté)
+    est gardée sur votre PC, avec l'adresse retenue, pour améliorer le petit modèle du téléphone. Rien n'est envoyé ailleurs. Ce sont des adresses de vraies personnes : à activer seulement si c'est permis.</p>
   <div id="keepmsg" class="hint" role="status"></div>
   <details class="fold" id="camdiag">
     <summary>Diagnostic caméra</summary>

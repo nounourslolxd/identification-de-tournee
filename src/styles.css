@@ -126,9 +126,9 @@ button.status{border:0;font:inherit;font-size:13px;font-weight:600;cursor:pointe
 .actions .btn:not(.primary){min-width:50px;padding:0 14px}
 
 /* Champs */
-input:not([type=checkbox]):not([type=file]),textarea{width:100%;min-height:48px;padding:12px 14px;border-radius:var(--r);border:1px solid var(--line);
+input:not([type=checkbox]):not([type=file]),textarea,select{width:100%;min-height:48px;padding:12px 14px;border-radius:var(--r);border:1px solid var(--line);
   background:var(--surface);color:var(--tx);font:inherit;outline:none}
-input:focus,textarea:focus{border-color:var(--ac);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 18%,transparent)}
+input:focus,textarea:focus,select:focus{border-color:var(--ac);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 18%,transparent)}
 textarea{min-height:180px;font:14px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;resize:vertical}
 textarea.small{min-height:100px}
 textarea[readonly]{background:var(--sunk)}
@@ -226,6 +226,8 @@ dialog input{margin-top:6px}
 .about h3{margin:0 0 6px}
 .about p{margin:4px 0}
 .field{display:block;font-size:14px;font-weight:600;color:var(--mu);margin-top:12px}
+.field input,.field select{margin-top:6px}
+select{font-weight:400}
 .hint.ok{color:var(--ok)}.hint.ko{color:var(--ko)}
 .tabbar button{position:relative}
 .tabbar button[data-s=ok]::after{content:"";position:absolute;right:calc(50% - 18px);top:10px;width:7px;height:7px;border-radius:50%;background:var(--ok)}
