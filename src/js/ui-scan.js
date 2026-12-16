@@ -25,6 +25,7 @@ export function readInfoHtml(info = {}) {
   const bits = [];
   if (info.warn) bits.push(`⚠ ${esc(info.warn)}. ${info.model ? 'Lecture faite sur le téléphone.' : 'Lecture sur le téléphone (imprimé seulement).'}`);
   for (const c of info.corrections ?? []) bits.push('✎ ' + esc(c));
+  if (info.model && info.raw) bits.push('Texte lu : ' + esc(info.raw.split('\n').join(' / ')));
   if (info.candidates?.length) bits.push('Rues possibles : ' + info.candidates.map(c => esc(c.street)).join(', '));
   if (info.numberInRange === false) bits.push('⚠ Numéro inconnu dans les bases d\'adresses pour cette rue');
   if (!info.via && !bits.length) return '';

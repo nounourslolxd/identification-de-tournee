@@ -46,7 +46,10 @@ export function deskewAngle(gray, w, h) {
 }
 
 /** Zones coloriées connexes (4-voisins, ≥ 6 pixels) → boîtes [x0, y0, x1, y1] (x1, y1 exclus). */
-export function components(mask, w, h) {
+export const components = (mask, w, h) => regions(mask, w, h, 6).map(r => r.box);
+
+/** Zones connexes d'au moins `minN` pixels : [{ n, box: [x0, y0, x1, y1] }]. */
+function regions(mask, w, h, minN) {
   const seen = new Uint8Array(w * h), out = [], stack = [];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i0 = y * w + x;
@@ -61,7 +64,7 @@ export function components(mask, w, h) {
       if (cx + 1 < w && mask[i + 1] && !seen[i + 1]) { seen[i + 1] = 1; stack.push(i + 1); }
       if (cx > 0 && mask[i - 1] && !seen[i - 1]) { seen[i - 1] = 1; stack.push(i - 1); }
     }
-    if (n >= 6) out.push([x0, y0, x1 + 1, y1 + 1]);
+    if (n >= minN) out.push({ n, box: [x0, y0, x1 + 1, y1 + 1] });
   }
   return out;
 }
@@ -168,6 +171,38 @@ export function rotateGray(g, w, h, deg, fill) {
   return out;
 }
 
+/** Seuil d'Otsu (sépare au mieux clair et sombre) d'un tableau 0–255. */
+export function otsu(a) {
+  const h = new Float64Array(256);
+  for (let i = 0; i < a.length; i++) h[a[i]]++;
+  let w = 0, m = 0, mt = 0, best = -1, t = 0;
+  for (let v = 0; v < 256; v++) mt += v * h[v] / a.length;
+  for (let v = 0; v < 256; v++) {
+    w += h[v] / a.length; m += v * h[v] / a.length;
+    const b = (mt * w - m) ** 2 / (w * (1 - w) + 1e-12);
+    if (b > best) { best = b; t = v; }
+  }
+  return t;
+}
+
+/**
+ * Où est l'enveloppe dans la photo ? Plus grande zone claire d'un seul tenant (seuil d'Otsu sur une copie de 160 px).
+ * Le modèle a appris sur des enveloppes qui remplissent l'image : sans ce recadrage, une photo en portrait
+ * ou prise de loin n'est presque jamais lue. Retourne { x, y, w, h } ou null (rien de net : on garde toute la photo).
+ */
+export function paperBox(g, W, H) {
+  const k = 160 / Math.max(W, H), w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
+  const sm = resizeGray(g, W, { x: 0, y: 0, w: W, h: H }, w, h), t = otsu(sm), m = new Uint8Array(w * h);
+  for (let i = 0; i < m.length; i++) m[i] = sm[i] > t ? 1 : 0;
+  let best = null;
+  for (const r of regions(m, w, h, 1)) if (!best || r.n > best.n) best = r;
+  if (!best) return null;
+  const [x0, y0, x1, y1] = best.box, area = (x1 - x0) * (y1 - y0);
+  if (area < 0.08 * w * h || best.n < 0.6 * area || area > 0.97 * w * h) return null;
+  const X0 = Math.round(x0 / k), Y0 = Math.round(y0 / k), X1 = Math.min(W, Math.round(x1 / k)), Y1 = Math.min(H, Math.round(y1 / k));
+  return { x: X0, y: Y0, w: X1 - X0, h: Y1 - Y0 };
+}
+
 /** Médiane façon numpy (moyenne des deux valeurs centrales), arrondie vers le bas. */
 export function medianInt(a) {
   const hist = new Uint32Array(256);
@@ -225,8 +260,10 @@ const MAX_SIDE = 1600;
 export async function readLocal(src, { signal } = {}) {
   const { ort, det, rec, charset } = await loadLocalReader();
   const t0 = performance.now();
-  // 1. Photo en niveaux de gris, côté max 1600 px.
+  // 1. Photo en niveaux de gris, recadrée sur l'enveloppe, côté max 1600 px.
   let W = src.width, H = src.height, gray = grayOf(src);
+  const paper = paperBox(gray, W, H);
+  if (paper) { gray = resizeGray(gray, W, paper, paper.w, paper.h); W = paper.w; H = paper.h; }
   const k = Math.min(1, MAX_SIDE / Math.max(W, H));
   if (k < 1) {
     const w2 = Math.round(W * k), h2 = Math.round(H * k);
@@ -250,5 +287,5 @@ export async function readLocal(src, { signal } = {}) {
     const text = decodeCTC(out.data, out.dims[0], out.dims[2], charset).trim();
     if (text) lines.push(text);
   }
-  return { lines, angle, ms: Math.round(performance.now() - t0) };
+  return { lines, angle, paper: !!paper, ms: Math.round(performance.now() - t0) };
 }

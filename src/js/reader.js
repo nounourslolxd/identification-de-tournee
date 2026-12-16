@@ -148,7 +148,8 @@ export async function readAddress(canvas, { signal, ranges = [], good = () => fa
       const r = await readLocal(canvas, { signal });
       if (signal?.aborted) throw cancelled();
       local = { addr: { ...parseLines(r.lines, ranges), raw: r.lines.join('\n') }, via: 'téléphone', model: true, ms: r.ms };
-      if (!online || good(local.addr)) return local;
+      if (!local.addr.cp && !local.addr.street) local.empty = true;      // rien d'utile : on essaiera autre chose
+      else if (!online || good(local.addr)) return local;
     } catch (e) {
       if (e.name === 'Cancelled') throw e;
       console.warn('Lecteur du téléphone', e);
@@ -162,7 +163,7 @@ export async function readAddress(canvas, { signal, ranges = [], good = () => fa
       warn = e.name === 'AbortError' ? 'Serveur de lecture trop lent' : 'Serveur de lecture indisponible (' + e.message + ')';
     }
   }
-  if (local) return { ...local, warn };
+  if (local && !local.empty) return { ...local, warn };
   if (signal?.aborted) throw cancelled();
   const text = await ocr(canvas);
   if (signal?.aborted) throw cancelled();        // Tesseract ne s'interrompt pas : son résultat est ignoré
